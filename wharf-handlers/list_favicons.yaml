@@ -1,0 +1,41 @@
+name: list_favicons
+description: |
+  Enumerate every favicon candidate for a URL. Same probe set as
+  extract_favicon (common paths + HTML <link rel="icon"> tags) but returns
+  all hits instead of the first match. The Worker exposes this via
+  GET /api/favicon/all so the picker UI can show a candidate grid.
+  Image dimensions are reported as null (no Pillow on the VPS).
+
+mode_allowed: [async]
+idempotent: true
+timeout_ms: 25000
+max_memory_mb: 64
+cpu_quota_pct: 50
+
+input_schema:
+  type: object
+  required: [url]
+  properties:
+    url:
+      type: string
+      description: Absolute or schemeless URL of the page whose favicons to enumerate.
+
+output_schema:
+  type: object
+  required: [favicons]
+  properties:
+    favicons:
+      type: array
+      items:
+        type: object
+        properties:
+          url:      { type: string }
+          type:     { type: string }
+          name:     { type: string }
+          size:     { type: [integer, "null"] }
+          mimeType: { type: [string, "null"] }
+          width:    { type: "null" }
+          height:   { type: "null" }
+    domain:  { type: string }
+    isLocal: { type: boolean }
+    error:   { type: string }

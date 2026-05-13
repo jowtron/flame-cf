@@ -1,0 +1,32 @@
+name: extract_favicon
+description: |
+  Find the best favicon for a URL. Probes common paths (favicon.svg, .png,
+  apple-touch-icon, .ico), falls back to parsing <link rel="icon"> from the
+  page HTML, and finally tries Google's s2 service for public hosts.
+  Local/private IPs (192.168, 10/8, 172.16/12, 100.64/10 CGNAT, *.ts.net,
+  *.local, hostnames without dots) skip the Google fallback.
+  Returns base64-encoded bytes + the validated MIME type (via `file --mime-type`).
+
+mode_allowed: [async]
+idempotent: false
+timeout_ms: 25000
+max_memory_mb: 64
+cpu_quota_pct: 50
+
+input_schema:
+  type: object
+  required: [url]
+  properties:
+    url:
+      type: string
+      description: Absolute or schemeless URL of the page whose favicon to fetch.
+
+output_schema:
+  type: object
+  required: [found]
+  properties:
+    found:      { type: boolean }
+    mime:       { type: string }
+    data_b64:   { type: string }
+    source_url: { type: string }
+    error:      { type: string }

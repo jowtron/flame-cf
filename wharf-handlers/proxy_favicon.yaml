@@ -1,0 +1,28 @@
+name: proxy_favicon
+description: |
+  Fetch a single favicon URL and return raw bytes + validated MIME. Uses
+  curl -k so self-signed local services work (the browser can't do that
+  directly). Accepts http(s) URLs and data: URIs.
+
+mode_allowed: [async]
+idempotent: true
+timeout_ms: 15000
+max_memory_mb: 64
+cpu_quota_pct: 50
+
+input_schema:
+  type: object
+  required: [url]
+  properties:
+    url:
+      type: string
+      description: "Direct favicon URL (http/https) or a data: URI."
+
+output_schema:
+  type: object
+  required: [found]
+  properties:
+    found:    { type: boolean }
+    mime:     { type: string }
+    data_b64: { type: string }
+    error:    { type: string }

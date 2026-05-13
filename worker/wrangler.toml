@@ -1,0 +1,40 @@
+name = "flame-cf"
+main = "src/index.ts"
+compatibility_date = "2026-05-01"
+compatibility_flags = ["nodejs_compat"]
+
+# Vite-built React client lives at ../client/dist. The assets handler
+# runs first; static assets are served at edge speeds. Unknown paths
+# fall back to index.html (SPA mode) so React Router can handle them.
+# /api/* always runs the Worker first, so a typo'd API path returns
+# JSON 404 instead of the SPA shell.
+[assets]
+directory          = "../client/dist"
+binding            = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first   = ["/api/*"]
+
+[[d1_databases]]
+binding       = "DB"
+database_name = "flame-cf"
+database_id   = "84f45f6b-e0cf-45dd-9ce9-c4282647dc93"
+
+[[r2_buckets]]
+binding     = "ICONS"
+bucket_name = "flame-cf-icons"
+
+# Workers VPC binding to the wharf daemon. Routes through the pbx-vps
+# cloudflared tunnel on the VPS's localhost:8091. service_id is the
+# UUID of the registered VPC service in the Cloudflare dashboard
+# (Zero Trust → Networks → Tunnels → pbx-vps → VPC service).
+[[vpc_services]]
+binding    = "WHARF"
+service_id = "019e2005-4d5b-7dd2-ab85-10e6330d6527"
+remote     = true
+
+[vars]
+# Wharf project id this worker dispatches against.
+WHARF_PROJECT_ID = "flame"
+
+# Secrets (set with: wrangler secret put <NAME>)
+#   WHARF_TOKEN  — "<credential-name>.<secret>" issued by `wharf cred add`.
