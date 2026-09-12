@@ -29,3 +29,8 @@ coverage/
 
 # TypeScript
 *.tsbuildinfo
+
+# Docs with real hostnames / node access details.
+# Public sibling keeps placeholders; the .local.md holds the real values.
+# See the doc-local-md pattern used in the CF Worker Daemon repo.
+*.local.md

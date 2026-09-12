@@ -1,7 +1,17 @@
-name = "flame-cf"
-main = "src/index.ts"
+name       = "flame-cf"
+main       = "src/index.ts"
+# Repairs account — the wharf nodes and their VPC services live here.
+account_id = "41a62277421a452c6499884fd17b3c8d"
 compatibility_date = "2026-05-01"
 compatibility_flags = ["nodejs_compat"]
+
+# Served only on the custom domain. workers_dev is off so the app has no
+# second public URL for crawlers to find.
+workers_dev = false
+
+[[routes]]
+pattern        = "flame.jderrick.app"
+custom_domain  = true
 
 # Vite-built React client lives at ../client/dist. The assets handler
 # runs first; static assets are served at edge speeds. Unknown paths
@@ -17,20 +27,34 @@ run_worker_first   = ["/api/*"]
 [[d1_databases]]
 binding       = "DB"
 database_name = "flame-cf"
-database_id   = "84f45f6b-e0cf-45dd-9ce9-c4282647dc93"
+database_id   = "7752b013-f663-4d55-9422-423c727fa2d6"
 
 [[r2_buckets]]
 binding     = "ICONS"
 bucket_name = "flame-cf-icons"
 
-# Workers VPC binding to the wharf daemon. Routes through the pbx-vps
-# cloudflared tunnel on the VPS's localhost:8091. service_id is the
-# UUID of the registered VPC service in the Cloudflare dashboard
-# (Zero Trust → Networks → Tunnels → pbx-vps → VPC service).
+# Workers VPC binding to the wharf daemon, via that node's cloudflared
+# tunnel. The node shares a LAN with the services in the apps table, so
+# it reaches them directly rather than only over the tailnet. A binding
+# only resolves to nodes in THIS Cloudflare account. Node identity and
+# its wharfd port are in README.local.md.
 [[vpc_services]]
 binding    = "WHARF"
-service_id = "019e2005-4d5b-7dd2-ab85-10e6330d6527"
+service_id = "01a0536e-fa65-7920-b165-efdb8751aaf5"
 remote     = true
+
+# Brute-force throttle for the login endpoint. ADMIN_PASSWORD is the only
+# credential and there is no username, so an unthrottled /api/auth is the
+# whole attack surface. Counting is per Cloudflare location rather than
+# global, which is fine: the goal is to make guessing expensive, not to
+# enforce an exact budget. period must be 10 or 60.
+[[ratelimits]]
+name         = "AUTH_RATE_LIMIT"
+namespace_id = "1001"
+
+[ratelimits.simple]
+limit  = 5
+period = 60
 
 [vars]
 # Wharf project id this worker dispatches against.

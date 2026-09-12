@@ -21,6 +21,16 @@ auth.post("/", async (c) => {
     return c.json({ error: "server missing ADMIN_PASSWORD secret" }, 500);
   }
 
+  // Throttle before touching the password. Keyed on the client IP that
+  // Cloudflare resolved, which a caller can't forge (unlike X-Forwarded-For).
+  // Every attempt counts, success included — 5/min is far above what a human
+  // login needs and far below what guessing needs.
+  const ip = c.req.header("cf-connecting-ip") ?? "unknown";
+  const { success: allowed } = await c.env.AUTH_RATE_LIMIT.limit({ key: ip });
+  if (!allowed) {
+    return c.json({ error: "too many attempts, wait a minute" }, 429);
+  }
+
   const body = await c.req.json<{ password?: string; duration?: string }>();
   if (!body?.password || body.password !== c.env.ADMIN_PASSWORD) {
     return c.json({ error: "invalid password" }, 401);

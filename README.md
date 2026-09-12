@@ -1,13 +1,12 @@
 # flame-cf
 
-Flame port to Cloudflare Workers + D1 + R2, with a wharf daemon on a VPS
-handling outbound HTTP (favicon extraction, picker, etc.) so Workers can
-reach Tailnet/LAN-only services.
+Flame port to Cloudflare Workers + D1 + R2, with a wharf daemon handling outbound HTTP (favicon extraction, picker, etc.) so Workers can reach Tailnet/LAN-only services.
 
-Wharf is a small Go daemon that runs sandboxed handler scripts on a VPS
-and exposes them over HTTP. The Worker calls it via a Cloudflare Workers
-VPC service binding. See `wharf-handlers/` for the three Python scripts
-this project ships.
+Wharf is a small Go daemon that runs sandboxed handler scripts on a node and exposes them over HTTP. The Worker calls it via a Cloudflare Workers VPC service binding. See `wharf-handlers/` for the three Python scripts this project ships.
+
+**Account:** this Worker moved Cloudflare accounts on 2026-09-12 and is served on a custom domain. The reason for the move is the one constraint worth internalising: **a Worker's VPC binding can only reach wharf nodes registered in its own Cloudflare account.** The wharf fleet lived on a different account from the Worker, and no amount of config gets across that boundary. Real account id and hostname are in `README.local.md`.
+
+**Wharf node:** the favicon backend moved off the original VPS on 2026-09-12 onto a node that sits on the same LAN as the indexed services, so it reaches them directly rather than only over the tailnet. **Check the node's wharfd port before wiring anything** — it is not consistent across the fleet, and a port mismatch presents as a healthy box reading as unreachable. The credential is `flame-worker`, scoped to the `flame` project with builtins disabled. Node identity, access and ports are in `README.local.md`.
 
 **v1 scope:** apps + config + favicon. Bookmarks, categories, themes,
 queries, weather, and the weather WebSocket are deliberately out — their
@@ -16,22 +15,23 @@ API endpoints 404 silently and the corresponding UI sections stay empty.
 ## Architecture
 
 ```
-browser ── CF Access (Google IdP) ── Worker
+browser ── <app-hostname> ── Worker (HMAC password auth)
                                       │  /api/* and SPA assets
                                       ├── D1   (apps, config)
                                       ├── R2   (icon blobs, content-addressed, 1y immutable)
                                       └── env.WHARF.fetch(...)   ← Workers VPC binding
                                           (CF edge ──> cloudflared tunnel
-                                                  ──> wharfd on VPS :8091)
+                                                  ──> wharfd on <node>:<port>)
                                               ├── extract_favicon.py   (auto on app save)
                                               ├── list_favicons.py     (picker grid)
                                               └── proxy_favicon.py     (thumbnail + save)
 ```
 
-The Worker has no auth on its data endpoints. Cloudflare Access is the
-real gate; whoever reaches the Worker has already passed it. The
-React client's "password gate" is satisfied by a stub in
-`worker/src/routes/auth.ts` that accepts any password.
+**Stale below this line:** Cloudflare Access was retired in favour of public-read / admin-write using HMAC-signed JWTs. `worker/src/routes/auth.ts` does a real password check against the `ADMIN_PASSWORD` secret, which doubles as the HMAC signing key, so rotating it invalidates every issued token. The paragraphs that follow still describe the Access model and need rewriting.
+
+The site is kept out of search indexes three ways: `client/public/robots.txt`, a `noindex` meta tag in `client/index.html`, and an `X-Robots-Tag` response header from a zone-level response transform rule scoped to this hostname. `workers_dev` is off so there is no second public URL for crawlers to find.
+
+`POST /api/auth` is throttled by the Workers native rate limiting binding (`[[ratelimits]]` in `worker/wrangler.toml`, 5 requests per 60s keyed on `cf-connecting-ip`; `period` must be 10 or 60). Counting is per Cloudflare location and best-effort, so the cutoff is fuzzy and some attempts leak through. It blunts brute force rather than preventing it, so a high-entropy `ADMIN_PASSWORD` is still doing most of the work.
 
 ## Layout
 
@@ -80,7 +80,7 @@ flame-cf/
 | GET    | `/api/favicon/all`   | candidate list — `wharf:list_favicons` |
 | GET    | `/api/favicon/proxy` | thumbnail bytes — `wharf:proxy_favicon` |
 | POST   | `/api/favicon/save`  | persist a picked favicon to R2 |
-| POST   | `/api/auth`          | stub: any password → JWT-shape token (Access is the real gate) |
+| POST   | `/api/auth`          | real password check against `ADMIN_PASSWORD` → HMAC-signed JWT; rate limited to 5/min per IP |
 | POST   | `/api/auth/validate` | stub: always 200 |
 | GET    | `/*` (everything else) | SPA assets from `client/dist`; SPA fallback for client-router paths |
 
@@ -100,10 +100,14 @@ npx wrangler r2 bucket create flame-cf-icons
 npm run db:migrate
 ```
 
-### 2. Wharf on the VPS
+### 2. Wharf on the node
 
-Assumes wharfd is already running (`/srv/wharf/bin/wharfd`, listening on
-`:8091` as user `wharf`).
+Node identity and SSH details are in `README.local.md`. Two things that generalise: the node may not let you in as root (ours is key-only as an unprivileged user with passwordless sudo), and `/srv/wharf/projects` is owned by `wharf`, so every command below needs `sudo`.
+
+The commands below are written for the original `root@<vps>` layout. Adjust the user and add `sudo`. Two gotchas that cost time the first go:
+
+- **`wharf cred add` under sudo writes a root-owned yaml the daemon then refuses to load** (`permission denied; check daemon logs`). Follow it with `sudo chown wharf:wharf` + `sudo chmod 600` on the credential file, then `reload-credentials`.
+- **Reload, never restart.** `reload-projects` picks up a new project directory; restarting wharfd kills in-flight jobs. Check what else the node runs before touching it — wharf nodes here are shared, not dedicated.
 
 ```sh
 # Project + handlers
@@ -176,7 +180,9 @@ Setup is a one-time step in the CF dashboard:
    The deploy output lists every binding; verify you see:
    `env.WHARF (<uuid>)  VPC Service`. If you don't, the binding didn't take.
 
-### 4. Cloudflare Access
+### 4. Cloudflare Access — RETIRED, skip this section
+
+Kept only as history. Access was dropped in favour of the password auth described above; there is no team domain or Access application in front of flame-cf any more.
 
 In the Zero Trust dashboard (one.dash.cloudflare.com):
 

@@ -4,6 +4,14 @@ export interface Env {
   WHARF: Fetcher;          // Workers VPC service binding to the wharf daemon
   WHARF_PROJECT_ID: string;
   WHARF_TOKEN: string;
+  ADMIN_PASSWORD: string;  // wrangler secret put ADMIN_PASSWORD
+  AUTH_RATE_LIMIT: RateLimit;  // brute-force throttle on POST /api/auth
+}
+
+// Workers native rate limiting binding. Not in @cloudflare/workers-types
+// yet, so declare the surface we use.
+export interface RateLimit {
+  limit(options: { key: string }): Promise<{ success: boolean }>;
 }
 
 // Raw D1 row shape — snake_case, integer bools. Internal to db.ts.
