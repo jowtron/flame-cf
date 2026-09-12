@@ -8,10 +8,12 @@
     "deploy": "wrangler deploy",
     "db:migrate": "wrangler d1 execute flame-cf --file=../schema.sql --remote",
     "db:migrate:local": "wrangler d1 execute flame-cf --file=../schema.sql --local",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "wharf:typegen": "wharf-typegen ../wharf-handlers --out wharf-handlers.d.ts"
   },
   "dependencies": {
-    "hono": "^4.6.0"
+    "hono": "^4.6.0",
+    "wharf-client": "file:../../../CF Worker Daemon/sdk/typescript"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20250101.0",

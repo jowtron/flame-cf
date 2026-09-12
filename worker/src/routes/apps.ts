@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { Env, AppInput } from "../types";
 import { createApp, deleteApp, getApp, listApps, reorderApps, updateApp } from "../lib/db";
 import { extractAndStoreFavicon } from "./icon";
+import { requireAuth } from "../lib/auth";
 
 export const apps = new Hono<{ Bindings: Env }>();
 
@@ -16,7 +17,7 @@ apps.get("/:id{[0-9]+}", async (c) => {
   return c.json({ data: app });
 });
 
-apps.post("/", async (c) => {
+apps.post("/", requireAuth, async (c) => {
   const body = await c.req.json<AppInput & { autoFetchIcon?: boolean }>();
   if (!body?.name || !body?.url) {
     return c.json({ error: "name and url required" }, 400);
@@ -58,22 +59,35 @@ function pickedR2Key(faviconUrl: string | null | undefined): string | null {
   return m?.[1] ?? null;
 }
 
-apps.put("/reorder", async (c) => {
+apps.put("/reorder", requireAuth, async (c) => {
   const body = await c.req.json<{ ids: number[] }>();
   if (!Array.isArray(body?.ids)) return c.json({ error: "ids array required" }, 400);
   await reorderApps(c.env, body.ids);
   return c.json({ data: { ok: true } });
 });
 
-apps.put("/:id{[0-9]+}", async (c) => {
+apps.put("/:id{[0-9]+}", requireAuth, async (c) => {
   const id = Number(c.req.param("id"));
   const patch = await c.req.json<Partial<AppInput>>();
+
+  // Same hoist as POST: if the picker chose a favicon, the form arrives
+  // with faviconUrl = "/api/icon/icons/picked-<hash>.<ext>". AppCard's
+  // render order checks `icon` first, so unless we copy the R2 key into
+  // `icon` + `iconR2Key`, the card keeps showing the old icon (typically
+  // the "cancel" Materialize glyph placeholder) and ignores the new
+  // favicon entirely.
+  const pickedKey = pickedR2Key(patch.faviconUrl);
+  if (pickedKey) {
+    patch.icon = pickedKey;
+    patch.iconR2Key = pickedKey;
+  }
+
   const updated = await updateApp(c.env, id, patch);
   if (!updated) return c.json({ error: "not found" }, 404);
   return c.json({ data: updated });
 });
 
-apps.delete("/:id{[0-9]+}", async (c) => {
+apps.delete("/:id{[0-9]+}", requireAuth, async (c) => {
   const id = Number(c.req.param("id"));
   const removed = await deleteApp(c.env, id);
   if (!removed) return c.json({ error: "not found" }, 404);

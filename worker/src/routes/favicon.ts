@@ -1,8 +1,14 @@
 import { Hono } from "hono";
 import type { Env } from "../types";
 import { runHandler } from "../lib/wharf";
+import { requireAuth } from "../lib/auth";
 
 export const favicon = new Hono<{ Bindings: Env }>();
+
+// Every route here reaches wharf, which means every call costs us
+// compute on the VPS. Gate the whole sub-app behind admin auth so an
+// anonymous visitor can't trigger arbitrary outbound HTTP via wharf.
+favicon.use("*", requireAuth);
 
 // The picker UI flow:
 //   GET  /api/favicon/all   → wharf:list_favicons   → candidate grid
@@ -13,27 +19,6 @@ export const favicon = new Hono<{ Bindings: Env }>();
 // All three reach the open internet (and self-signed local services) via
 // wharf because the Worker can't run `curl -k`. /proxy + /save share the
 // same proxy_favicon handler — different post-processing in the Worker.
-
-interface ProxyResult {
-  found: boolean;
-  mime?: string;
-  data_b64?: string;
-  error?: string;
-}
-
-interface ListResult {
-  favicons: Array<{
-    url: string;
-    type: string;
-    name: string;
-    size: number | null;
-    mimeType: string | null;
-    width: number | null;
-    height: number | null;
-  }>;
-  domain?: string;
-  isLocal?: boolean;
-}
 
 const EXT_BY_MIME: Record<string, string> = {
   "image/svg+xml": "svg",
@@ -67,7 +52,7 @@ favicon.get("/all", async (c) => {
   if (!url) return c.json({ error: "url parameter required" }, 400);
 
   try {
-    const result = await runHandler<ListResult>(
+    const result = await runHandler(
       c.env,
       "list_favicons",
       { url },
@@ -88,7 +73,7 @@ favicon.get("/proxy", async (c) => {
   if (!url) return c.json({ error: "url parameter required" }, 400);
 
   try {
-    const result = await runHandler<ProxyResult>(
+    const result = await runHandler(
       c.env,
       "proxy_favicon",
       { url },
@@ -125,7 +110,7 @@ favicon.post("/save", async (c) => {
   if (!faviconUrl) return c.json({ error: "faviconUrl required" }, 400);
 
   try {
-    const result = await runHandler<ProxyResult>(
+    const result = await runHandler(
       c.env,
       "proxy_favicon",
       { url: faviconUrl },

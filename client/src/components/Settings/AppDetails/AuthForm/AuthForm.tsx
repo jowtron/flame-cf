@@ -19,6 +19,11 @@ export const AuthForm = (): JSX.Element => {
 
   const [tokenExpires, setTokenExpires] = useState('');
   const [formData, setFormData] = useState({
+    // Single-admin app — there's no real username. The field exists so
+    // password managers (macOS Keychain, 1Password, etc.) save the
+    // credential associated with the origin instead of dropping the
+    // pair on the floor. Server ignores this value.
+    username: 'admin',
     password: '',
     duration: '14d',
   });
@@ -39,8 +44,13 @@ export const AuthForm = (): JSX.Element => {
 
   const formHandler = (e: FormEvent) => {
     e.preventDefault();
-    login(formData);
+    // Strip username — server doesn't need it. (It's harmless if sent;
+    // the auth route ignores extra fields. Stripping just keeps the
+    // wire shape minimal.)
+    const { username: _username, ...payload } = formData;
+    login(payload);
     setFormData({
+      username: 'admin',
       password: '',
       duration: '14d',
     });
@@ -50,6 +60,20 @@ export const AuthForm = (): JSX.Element => {
     <Fragment>
       {!isAuthenticated ? (
         <form onSubmit={formHandler}>
+          <InputGroup>
+            <label htmlFor="username">Username</label>
+            <input
+              type="text"
+              id="username"
+              name="username"
+              autoComplete="username"
+              value={formData.username}
+              onChange={(e) =>
+                setFormData({ ...formData, username: e.target.value })
+              }
+            />
+          </InputGroup>
+
           <InputGroup>
             <label htmlFor="password">Password</label>
             <input

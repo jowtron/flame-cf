@@ -14,6 +14,7 @@ import { searchParser, urlParser, redirectUrl } from '../../utility';
 import { State } from '../../store/reducers';
 import { bindActionCreators } from 'redux';
 import { actionCreators } from '../../store';
+import searchQueries from '../../utility/searchQueries.json';
 
 interface Props {
   setLocalSearch: (query: string) => void;
@@ -22,7 +23,15 @@ interface Props {
 }
 
 export const SearchBar = (props: Props): JSX.Element => {
-  const { config, loading } = useSelector((state: State) => state.config);
+  const { config, loading, customQueries } = useSelector(
+    (state: State) => state.config,
+  );
+
+  // Merge built-in + custom prefixes for the hover panel. Sort by prefix
+  // length then alphabetical so short common ones (g, d, l) appear first.
+  const allQueries = [...searchQueries.queries, ...customQueries].sort(
+    (a, b) => a.prefix.length - b.prefix.length || a.prefix.localeCompare(b.prefix),
+  );
 
   const dispatch = useDispatch();
   const { createNotification } = bindActionCreators(actionCreators, dispatch);
@@ -118,6 +127,10 @@ export const SearchBar = (props: Props): JSX.Element => {
     }
   };
 
+  const defaultProvider = allQueries.find(
+    (q) => q.prefix === config.defaultSearchProvider,
+  );
+
   return (
     <div className={classes.SearchContainer}>
       <input
@@ -127,6 +140,27 @@ export const SearchBar = (props: Props): JSX.Element => {
         onKeyUp={(e) => searchHandler(e)}
         onDoubleClick={clearSearch}
       />
+      <div className={classes.Info} tabIndex={0} aria-label="Search prefixes">
+        <span className={classes.InfoIcon}>?</span>
+        <div className={classes.InfoPanel}>
+          <p className={classes.InfoLead}>
+            Type a query and press Enter. With no prefix, it searches{' '}
+            <strong>{defaultProvider?.name ?? 'the default provider'}</strong>.
+            Prefix it with one of these to redirect:
+          </p>
+          <ul>
+            {allQueries.map((q) => (
+              <li key={q.prefix}>
+                <code>/{q.prefix}</code>
+                <span>{q.name}</span>
+              </li>
+            ))}
+          </ul>
+          <p className={classes.InfoFoot}>
+            Tip: backtick (<code>`</code>) jumps focus here from anywhere.
+          </p>
+        </div>
+      </div>
     </div>
   );
 };

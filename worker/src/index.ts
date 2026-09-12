@@ -16,6 +16,21 @@ app.route("/api/config", config);
 app.route("/api/favicon", favicon);
 app.route("/api/icon", icon);
 
+// v1 scope: bookmarks/categories/themes/queries/weather aren't implemented.
+// The forked client still fetches them on boot; without these stubs the
+// 404s leave reducers stuck in a "loading" state (visible as the spinning
+// skeleton in the bookmark grid) and spam the dev console.
+for (const path of [
+  "/api/bookmarks",
+  "/api/categories",
+  "/api/themes",
+  "/api/queries",
+  "/api/weather",
+  "/api/weather/update",
+]) {
+  app.get(path, (c) => c.json({ data: [] }));
+}
+
 app.onError((err, c) => {
   console.error(err);
   return c.json({ error: err.message ?? "internal error" }, 500);

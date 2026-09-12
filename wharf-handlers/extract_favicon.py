@@ -129,15 +129,30 @@ def file_mime(p: Path) -> str | None:
     return None
 
 
-def fetch_html(url: str) -> str:
+_URL_EFFECTIVE_MARKER = "\n@@URL_EFFECTIVE@@"
+
+
+def fetch_html(url: str) -> tuple[str, str]:
+    """Fetch HTML and return (body, final_url) where final_url is the
+    post-redirect URL — needed because relative <link rel=icon href=
+    "./foo"> on a page that 301'd from /bar to /bar/ has to be resolved
+    against /bar/, not /bar."""
     try:
-        return subprocess.run(
+        r = subprocess.run(
             ["curl", "-L", "-k", "-s", "-m", "5",
+             "-w", _URL_EFFECTIVE_MARKER + "%{url_effective}",
              "-A", USER_AGENT, url],
             capture_output=True, text=True, timeout=7,
-        ).stdout
+        )
     except (subprocess.SubprocessError, OSError):
-        return ""
+        return "", url
+    body = r.stdout
+    final_url = url
+    idx = body.rfind(_URL_EFFECTIVE_MARKER)
+    if idx != -1:
+        final_url = body[idx + len(_URL_EFFECTIVE_MARKER):].strip() or url
+        body = body[:idx]
+    return body, final_url
 
 
 _LINK_RE = re.compile(r"<link\s+([^>]+?)>", re.I)
@@ -224,9 +239,12 @@ def main() -> None:
                     }, sys.stdout)
                     return
 
-        # 2. HTML <link rel="icon"> fallback.
+        # 2. HTML <link rel="icon"> fallback. Use the post-redirect URL
+        # as the urljoin base so a 301 from /foo to /foo/ doesn't break
+        # relative hrefs.
         html_url = f"{proto}://{host}{path or '/'}"
-        for candidate in candidates_from_html(fetch_html(html_url), html_url):
+        html, final_html_url = fetch_html(html_url)
+        for candidate in candidates_from_html(html, final_html_url):
             got = try_download(candidate, tmpdir)
             if got:
                 data, mime = got

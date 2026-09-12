@@ -1,53 +1,51 @@
 import { Hono } from "hono";
 import type { Env } from "../types";
+import { signToken, verifyToken } from "../lib/auth";
 
 export const auth = new Hono<{ Bindings: Env }>();
 
-// flame-cf's security model is "Cloudflare Access in front of the Worker."
-// The Worker itself does NOT verify auth on its data endpoints —
-// /api/apps, /api/config, /api/icon/* are all open at the Worker level.
-// Whoever reaches the Worker has already cleared Access.
+// flame-cf used to sit behind Cloudflare Access; the Worker accepted any
+// password and minted an alg:none JWT. Now that Access is being retired
+// in favour of public-read / admin-write, this route does the real check.
 //
-// The original Flame React client has its own password gate that hides
-// admin UI behind an "isAuthenticated" flag. Without an auth backend
-// that flag stays false and the Settings panel stays locked. These
-// stubs satisfy the client's auth shape so the admin UI unlocks.
-//
-// SECURITY NOTE: deploy Cloudflare Access before relying on this. With
-// Access in front + email-allowlist policy, only authorized users ever
-// reach this Worker, so accepting any password is harmless. Without
-// Access, the URL is open to the internet and anyone who guesses or
-// finds it can flip the admin gate.
+// Threat model: brute-force the password from the open internet. With a
+// strong password and no rate limiting, that's still expensive — but
+// adding fail2ban-style throttling later is a nice-to-have. The Worker
+// itself has no per-IP state so any throttling needs a KV/D1 counter.
 
-// Build a non-signed JWT-shaped token so the client's `jwt-decode` +
-// expiration interval check (App.tsx) is happy. Format:
-// `header.payload.` (alg: "none", far-future exp). Three dot-separated
-// base64 segments — the trailing empty signature is intentional.
-function issueToken(durationDays = 30): string {
-  const now = Math.floor(Date.now() / 1000);
-  const enc = (obj: unknown): string =>
-    btoa(JSON.stringify(obj))
-      .replace(/=+$/, "")
-      .replace(/\+/g, "-")
-      .replace(/\//g, "_");
-
-  const header = enc({ alg: "none", typ: "JWT" });
-  const payload = enc({
-    app: "flame-cf",
-    iat: now,
-    exp: now + durationDays * 86400,
-  });
-  return `${header}.${payload}.`;
-}
-
-// POST /api/auth — original Flame's login. Any password is accepted.
+// POST /api/auth  { password, duration? }
+//   200: { data: { token } }
+//   401: bad password
 auth.post("/", async (c) => {
-  return c.json({ data: { token: issueToken() } });
+  if (!c.env.ADMIN_PASSWORD) {
+    return c.json({ error: "server missing ADMIN_PASSWORD secret" }, 500);
+  }
+
+  const body = await c.req.json<{ password?: string; duration?: string }>();
+  if (!body?.password || body.password !== c.env.ADMIN_PASSWORD) {
+    return c.json({ error: "invalid password" }, 401);
+  }
+  // Client sends `duration: "14"` (days) from the login form. Default 30.
+  const days = Number(body.duration ?? 30);
+  const token = await signToken(
+    c.env.ADMIN_PASSWORD,
+    Number.isFinite(days) && days > 0 ? days : 30,
+  );
+  return c.json({ data: { token } });
 });
 
-// POST /api/auth/validate — original Flame's auto-login on page load.
-// Returns 200 unconditionally so the client treats the stored token as
-// valid and immediately fetches admin-only data.
+// POST /api/auth/validate  { token }
+// Used by the client's autoLogin on page load to check whether a stored
+// token is still good. We respond identically to upstream Flame:
+//   200 + { data: { token: { isValid: true } } } if valid
+//   401                                          if not
 auth.post("/validate", async (c) => {
+  if (!c.env.ADMIN_PASSWORD) {
+    return c.json({ error: "server missing ADMIN_PASSWORD secret" }, 500);
+  }
+  const body = await c.req.json<{ token?: string }>().catch(() => null);
+  const token = body?.token ?? "";
+  const payload = await verifyToken(c.env.ADMIN_PASSWORD, token);
+  if (!payload) return c.json({ error: "invalid or expired token" }, 401);
   return c.json({ data: { token: { isValid: true } } });
 });

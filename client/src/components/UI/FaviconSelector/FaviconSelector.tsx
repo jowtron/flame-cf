@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import classes from './FaviconSelector.module.css';
+import { applyAuth } from '../../../utility';
 
 interface FaviconOption {
   url: string;
@@ -24,6 +25,7 @@ export const FaviconSelector = ({
 }: FaviconSelectorProps): JSX.Element => {
   const [isOpen, setIsOpen] = useState(false);
   const [favicons, setFavicons] = useState<FaviconOption[]>([]);
+  const [thumbnails, setThumbnails] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selectedUrl, setSelectedUrl] = useState<string | null>(
@@ -36,6 +38,48 @@ export const FaviconSelector = ({
     }
   }, [isOpen, url]);
 
+  // Browser <img> tags don't send our custom Authorization-Flame header,
+  // so the picker grid can't point <img src=> straight at the proxy
+  // endpoint (it would 401 after we gated /api/favicon/*). Fetch each
+  // thumbnail with the auth header, turn the response into a blob URL,
+  // and bind that to <img src=>. Revoke on unmount/refetch.
+  useEffect(() => {
+    if (favicons.length === 0) {
+      setThumbnails({});
+      return;
+    }
+    let cancelled = false;
+    const created: string[] = [];
+    (async () => {
+      const entries = await Promise.all(
+        favicons.map(async (f) => {
+          try {
+            const res = await fetch(
+              `/api/favicon/proxy?url=${encodeURIComponent(f.url)}`,
+              { headers: applyAuth() as HeadersInit }
+            );
+            if (!res.ok) return [f.url, ''] as const;
+            const blob = await res.blob();
+            const objUrl = URL.createObjectURL(blob);
+            created.push(objUrl);
+            return [f.url, objUrl] as const;
+          } catch {
+            return [f.url, ''] as const;
+          }
+        })
+      );
+      if (cancelled) {
+        created.forEach((u) => URL.revokeObjectURL(u));
+        return;
+      }
+      setThumbnails(Object.fromEntries(entries));
+    })();
+    return () => {
+      cancelled = true;
+      created.forEach((u) => URL.revokeObjectURL(u));
+    };
+  }, [favicons]);
+
   const fetchFavicons = async () => {
     if (!url) {
       setError('Please enter a URL first');
@@ -47,7 +91,9 @@ export const FaviconSelector = ({
 
     try {
       const encodedUrl = encodeURIComponent(url);
-      const response = await fetch(`/api/favicon/all?url=${encodedUrl}`);
+      const response = await fetch(`/api/favicon/all?url=${encodedUrl}`, {
+        headers: applyAuth() as HeadersInit,
+      });
 
       if (!response.ok) {
         throw new Error('Failed to fetch favicons');
@@ -83,6 +129,7 @@ export const FaviconSelector = ({
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          ...applyAuth(),
         },
         body: JSON.stringify({ faviconUrl: selectedUrl }),
       });
@@ -164,7 +211,7 @@ export const FaviconSelector = ({
                       onClick={() => handleSelect(favicon.url)}
                     >
                       <img
-                        src={`/api/favicon/proxy?url=${encodeURIComponent(favicon.url)}`}
+                        src={thumbnails[favicon.url] || ''}
                         alt={favicon.name}
                         onError={(e) => {
                           (e.target as HTMLImageElement).style.display = 'none';

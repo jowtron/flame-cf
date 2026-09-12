@@ -2,19 +2,9 @@ import { Hono } from "hono";
 import type { Env } from "../types";
 import { getApp, updateApp } from "../lib/db";
 import { runHandler } from "../lib/wharf";
+import { requireAuth } from "../lib/auth";
 
 export const icon = new Hono<{ Bindings: Env }>();
-
-// Shape of the wharf extract_favicon handler's output.
-interface ExtractResult {
-  found: boolean;
-  mime?: string;
-  // Base64-encoded bytes. Workers can't accept binary stdout from a script
-  // handler cleanly, so the handler emits base64 in its JSON result.
-  data_b64?: string;
-  // What URL the handler picked (for diagnostics + storing on the app row).
-  source_url?: string;
-}
 
 const EXT_BY_MIME: Record<string, string> = {
   "image/svg+xml": "svg",
@@ -94,7 +84,7 @@ icon.get("/:key{.+}", async (c) => {
 });
 
 // Manual upload — user-selected file from the icon picker UI.
-icon.post("/upload", async (c) => {
+icon.post("/upload", requireAuth, async (c) => {
   const form = await c.req.formData();
   const file = form.get("file");
   const appIdRaw = form.get("appId");
@@ -127,7 +117,7 @@ export async function extractAndStoreFavicon(
   appId: number,
   url: string,
 ): Promise<void> {
-  const result = await runHandler<ExtractResult>(
+  const result = await runHandler(
     env,
     "extract_favicon",
     { url },
@@ -147,7 +137,7 @@ export async function extractAndStoreFavicon(
 }
 
 // Manual re-extract — useful when the user updates an app's URL.
-icon.post("/extract", async (c) => {
+icon.post("/extract", requireAuth, async (c) => {
   const { appId, url } = await c.req.json<{ appId: number; url: string }>();
   if (!appId || !url) return c.json({ error: "appId and url required" }, 400);
 

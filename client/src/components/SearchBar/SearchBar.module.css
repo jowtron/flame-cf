@@ -1,9 +1,14 @@
+.SearchContainer {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  margin-bottom: 20px;
+}
+
 .SearchBar {
-  width: 100%;
+  flex: 1;
   padding: 10px 0;
   color: var(--color-primary);
-  /* font-size: 20px; */
-  margin-bottom: 20px;
   background-color: transparent;
   border: none;
   border-bottom: 2px solid var(--color-accent);
@@ -15,4 +20,91 @@
 .SearchBar:focus {
   opacity: 1;
   outline: none;
+}
+
+.Info {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin-left: 8px;
+  cursor: help;
+  opacity: 0.5;
+  transition: opacity 0.2s;
+}
+
+.Info:hover,
+.Info:focus-within {
+  opacity: 1;
+}
+
+.InfoIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1.5px solid var(--color-accent);
+  color: var(--color-accent);
+  font-size: 13px;
+  font-weight: 600;
+  user-select: none;
+}
+
+.InfoPanel {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 50;
+  min-width: 260px;
+  padding: 12px 14px;
+  background: var(--color-background);
+  border: 1px solid var(--color-accent);
+  border-radius: 6px;
+  color: var(--color-primary);
+  font-size: 13px;
+  line-height: 1.4;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-4px);
+  transition: opacity 0.15s, transform 0.15s;
+}
+
+.Info:hover .InfoPanel,
+.Info:focus-within .InfoPanel {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0);
+}
+
+.InfoLead,
+.InfoFoot {
+  margin: 0 0 8px 0;
+}
+
+.InfoFoot {
+  margin: 8px 0 0 0;
+  opacity: 0.7;
+}
+
+.InfoPanel ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+}
+
+.InfoPanel li {
+  display: contents;
+}
+
+.InfoPanel code {
+  font-family: monospace;
+  background: rgba(127, 127, 127, 0.15);
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-size: 12px;
 }

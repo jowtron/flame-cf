@@ -33,7 +33,10 @@ CREATE TABLE IF NOT EXISTS config (
 -- Seed the config keys the client reads on boot. defaultTheme is the
 -- critical one — App.tsx calls parsePABToTheme(config.defaultTheme)
 -- unconditionally on first load, which crashes the whole React tree
--- if the value is missing.
+-- if the value is missing. greetingsSchema/daySchema/monthSchema are
+-- also load-bearing: getConfig() writes them straight into localStorage
+-- as `${config[key]}`, so a missing key becomes the literal string
+-- "undefined" and the header date renders as "UNDEFINED, 15 UNDEFINED 2026".
 INSERT OR IGNORE INTO config (key, value) VALUES
   ('customTitle',          '"Flame"'),
   ('hideHeader',           'false'),
@@ -41,4 +44,13 @@ INSERT OR IGNORE INTO config (key, value) VALUES
   ('pinAppsByDefault',     'true'),
   ('useAmericanDate',      'false'),
   ('hideSearch',           'false'),
+  ('hideDate',             'false'),
+  ('showTime',             'false'),
+  ('greetingsSchema',      '"Good evening!;Good afternoon!;Good morning!;Good night!"'),
+  ('daySchema',            '"Sunday;Monday;Tuesday;Wednesday;Thursday;Friday;Saturday"'),
+  ('monthSchema',          '"January;February;March;April;May;June;July;August;September;October;November;December"'),
+  ('defaultSearchProvider', '"g"'),
+  ('secondarySearchProvider', '"d"'),
+  ('searchSameTab',        'false'),
+  ('appsSameTab',          'false'),
   ('defaultTheme',         '"#effbff;#6ee2ff;#242b33"');
