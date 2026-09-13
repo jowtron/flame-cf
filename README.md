@@ -8,6 +8,10 @@ Wharf is a small Go daemon that runs sandboxed handler scripts on a node and exp
 
 **Wharf node:** the favicon backend moved off the original VPS on 2026-09-12 onto a node that sits on the same LAN as the indexed services, so it reaches them directly rather than only over the tailnet. **Check the node's wharfd port before wiring anything** — it is not consistent across the fleet, and a port mismatch presents as a healthy box reading as unreachable. The credential is `flame-worker`, scoped to the `flame` project with builtins disabled. Node identity, access and ports are in `README.local.md`.
 
+**Favicons take one of two paths, chosen per host.** Public web hosts resolve entirely in the Worker (`worker/src/lib/favicon.ts`), probing the eight candidate paths concurrently from the edge. LAN and tailnet hosts still go to wharf, which is the only path that can route to them or skip TLS verification for self-signed certs. The classifier is `isLocalHost()`, the same rule the Python handlers use, so a host that worked before still reaches a backend that can serve it. The edge path measured 4-7x faster than wharf on public domains, most of which is parallelism: the Python handler probes serially with a 3s timeout per candidate, and the Worker then polls wharf for the result every 2s on top.
+
+**The edge path is an SSRF sink and is guarded as one.** It fetches caller-supplied URLs, so it refuses private ranges, loopback, link-local, CGNAT, `.local`, `.ts.net` and bare hostnames, re-checking after every redirect hop because a public URL redirecting into private space is the standard bypass. Refusals surface as `SsrfRefusal` rather than being folded into a generic fetch error. One limit is documented in the module and worth repeating: the check matches hostname strings, and a Worker cannot resolve DNS, so a public-looking name pointing at a private address is caught only by Cloudflare having no route there. That module must not be reused inside a private network without address-level validation.
+
 **v1 scope:** apps + config + favicon. Bookmarks, categories, themes,
 queries, weather, and the weather WebSocket are deliberately out — their
 API endpoints 404 silently and the corresponding UI sections stay empty.
@@ -19,12 +23,19 @@ browser ── <app-hostname> ── Worker (HMAC password auth)
                                       │  /api/* and SPA assets
                                       ├── D1   (apps, config)
                                       ├── R2   (icon blobs, content-addressed, 1y immutable)
-                                      └── env.WHARF.fetch(...)   ← Workers VPC binding
-                                          (CF edge ──> cloudflared tunnel
-                                                  ──> wharfd on <node>:<port>)
-                                              ├── extract_favicon.py   (auto on app save)
-                                              ├── list_favicons.py     (picker grid)
-                                              └── proxy_favicon.py     (thumbnail + save)
+                                      │
+                                      ├── favicon lookups, routed by host:
+                                      │   │
+                                      │   ├── public web ──> lib/favicon.ts
+                                      │   │   fetched from the edge, 8 candidate
+                                      │   │   paths probed in PARALLEL
+                                      │   │
+                                      │   └── LAN / tailnet ──> env.WHARF.fetch(...)
+                                      │       (Workers VPC binding ──> cloudflared
+                                      │        tunnel ──> wharfd on <node>:<port>)
+                                      │           ├── extract_favicon.py
+                                      │           ├── list_favicons.py
+                                      │           └── proxy_favicon.py
 ```
 
 **Stale below this line:** Cloudflare Access was retired in favour of public-read / admin-write using HMAC-signed JWTs. `worker/src/routes/auth.ts` does a real password check against the `ADMIN_PASSWORD` secret, which doubles as the HMAC signing key, so rotating it invalidates every issued token. The paragraphs that follow still describe the Access model and need rewriting.

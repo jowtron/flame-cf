@@ -2,23 +2,36 @@ import { Hono } from "hono";
 import type { Env } from "../types";
 import { runHandler } from "../lib/wharf";
 import { requireAuth } from "../lib/auth";
+import {
+  extractFaviconEdge,
+  isLocalHost,
+  listFaviconsEdge,
+  parseTarget,
+  proxyFaviconEdge,
+  type FaviconBytes,
+} from "../lib/favicon";
 
 export const favicon = new Hono<{ Bindings: Env }>();
 
-// Every route here reaches wharf, which means every call costs us
-// compute on the VPS. Gate the whole sub-app behind admin auth so an
-// anonymous visitor can't trigger arbitrary outbound HTTP via wharf.
+// Still gated. The edge path made these cheap but not free, and the wharf
+// path still reaches a box on the home LAN — an anonymous caller must never
+// be able to point that at arbitrary URLs.
 favicon.use("*", requireAuth);
 
-// The picker UI flow:
-//   GET  /api/favicon/all   → wharf:list_favicons   → candidate grid
-//   GET  /api/favicon/proxy → wharf:proxy_favicon   → thumbnail bytes
-//   POST /api/favicon/save  → wharf:proxy_favicon + R2.put → returns
-//                              /api/icon/<key> path for AppForm
+// Two backends, picked per request by host:
 //
-// All three reach the open internet (and self-signed local services) via
-// wharf because the Worker can't run `curl -k`. /proxy + /save share the
-// same proxy_favicon handler — different post-processing in the Worker.
+//   public web  → lib/favicon.ts, fetched straight from the edge, in parallel
+//   LAN/tailnet → wharf handlers on a node that can actually route there
+//
+// The split exists because each can do something the other can't. The edge
+// has no route to 192.168.x or *.ts.net and can't skip TLS verification for
+// self-signed certs; wharf can do both, but pays a tunnel hop, a 2s result
+// poll, and probes its eight candidate paths sequentially with a 3s timeout
+// each. Measured against public domains the edge path is 4-7x faster.
+//
+// isLocalHost() is the same classification the Python handlers use, so a
+// host that would have worked before still routes to the backend that can
+// serve it.
 
 const EXT_BY_MIME: Record<string, string> = {
   "image/svg+xml": "svg",
@@ -28,6 +41,7 @@ const EXT_BY_MIME: Record<string, string> = {
   "image/jpeg": "jpg",
   "image/gif": "gif",
   "image/webp": "webp",
+  "image/bmp": "bmp",
 };
 
 function b64ToBytes(b64: string): Uint8Array {
@@ -45,19 +59,53 @@ async function hashHex12(bytes: Uint8Array): Promise<string> {
   return hex;
 }
 
+// True when the URL names a host only wharf can reach. A URL we can't parse
+// is treated as local so it takes the more capable path rather than being
+// rejected outright.
+function needsWharf(rawUrl: string): boolean {
+  if (rawUrl.startsWith("data:")) return false;
+  const target = parseTarget(rawUrl);
+  if (!target) return true;
+  return isLocalHost(target.host);
+}
+
+// Normalise the wharf handler's base64 reply into the same shape the edge
+// helpers return, so callers below don't branch twice.
+function fromWharf(result: {
+  found?: boolean;
+  mime?: string;
+  data_b64?: string;
+  source_url?: string;
+  error?: string;
+}): FaviconBytes {
+  if (!result.found || !result.data_b64 || !result.mime) {
+    return { found: false, error: result.error ?? "fetch failed" };
+  }
+  return {
+    found: true,
+    mime: result.mime,
+    bytes: b64ToBytes(result.data_b64),
+    sourceUrl: result.source_url,
+  };
+}
+
+async function fetchFavicon(env: Env, url: string): Promise<FaviconBytes> {
+  if (!needsWharf(url)) return proxyFaviconEdge(url);
+  const result = await runHandler(env, "proxy_favicon", { url }, { maxWaitMs: 15_000 });
+  return fromWharf(result);
+}
+
 // GET /api/favicon/all?url=<page-url>
-// Returns the picker's candidate list. Pure pass-through of list_favicons.
+// Candidate list for the picker grid.
 favicon.get("/all", async (c) => {
   const url = c.req.query("url");
   if (!url) return c.json({ error: "url parameter required" }, 400);
 
   try {
-    const result = await runHandler(
-      c.env,
-      "list_favicons",
-      { url },
-      { maxWaitMs: 25_000 },
-    );
+    if (!needsWharf(url)) {
+      return c.json(await listFaviconsEdge(url));
+    }
+    const result = await runHandler(c.env, "list_favicons", { url }, { maxWaitMs: 25_000 });
     return c.json(result);
   } catch (err) {
     console.error("list_favicons failed:", err);
@@ -66,28 +114,21 @@ favicon.get("/all", async (c) => {
 });
 
 // GET /api/favicon/proxy?url=<favicon-url>
-// Streams the favicon bytes through the Worker (browser can't follow self-
-// signed certs; wharf can). Used for thumbnail previews in the picker grid.
+// Thumbnail bytes for the picker grid.
 favicon.get("/proxy", async (c) => {
   const url = c.req.query("url");
   if (!url) return c.json({ error: "url parameter required" }, 400);
 
   try {
-    const result = await runHandler(
-      c.env,
-      "proxy_favicon",
-      { url },
-      { maxWaitMs: 15_000 },
-    );
-    if (!result.found || !result.data_b64 || !result.mime) {
-      return c.json({ error: result.error ?? "fetch failed" }, 404);
+    const got = await fetchFavicon(c.env, url);
+    if (!got.found || !got.bytes || !got.mime) {
+      return c.json({ error: got.error ?? "fetch failed" }, 404);
     }
-    const bytes = b64ToBytes(result.data_b64);
-    return new Response(bytes, {
+    return new Response(got.bytes, {
       headers: {
-        "content-type": result.mime,
-        // Picker is admin-only & low-frequency. 1 day is plenty; if the
-        // user wants a fresh probe, they re-open the modal.
+        "content-type": got.mime,
+        // Admin-only and low-frequency. A day is plenty; reopening the modal
+        // re-probes anyway.
         "cache-control": "public, max-age=86400",
       },
     });
@@ -98,42 +139,37 @@ favicon.get("/proxy", async (c) => {
 });
 
 // POST /api/favicon/save { faviconUrl }
-// User picked a candidate. Fetch its bytes through wharf, store in R2,
-// return the /api/icon/<key> path. The AppForm then submits that path as
-// `faviconUrl` on the new/updated app row.
+// Persist a picked favicon to R2 and hand back the /api/icon/<key> path the
+// AppForm submits as `faviconUrl`.
 //
-// The key is hash-only (not appId-prefixed) because at picker time the
-// app may not have an id yet (creating a new one). Content-addressed
-// either way — duplicate icons collapse onto the same key.
+// Key is hash-only, not appId-prefixed: at picker time a new app has no id
+// yet. Content-addressed either way, so duplicate icons collapse onto one key.
 favicon.post("/save", async (c) => {
   const { faviconUrl } = await c.req.json<{ faviconUrl?: string }>();
   if (!faviconUrl) return c.json({ error: "faviconUrl required" }, 400);
 
   try {
-    const result = await runHandler(
-      c.env,
-      "proxy_favicon",
-      { url: faviconUrl },
-      { maxWaitMs: 15_000 },
-    );
-    if (!result.found || !result.data_b64 || !result.mime) {
-      return c.json({ error: result.error ?? "fetch failed" }, 400);
+    const got = await fetchFavicon(c.env, faviconUrl);
+    if (!got.found || !got.bytes || !got.mime) {
+      return c.json({ error: got.error ?? "fetch failed" }, 400);
     }
 
-    const bytes = b64ToBytes(result.data_b64);
-    const hash = await hashHex12(bytes);
-    const ext = EXT_BY_MIME[result.mime] ?? "ico";
+    const hash = await hashHex12(got.bytes);
+    const ext = EXT_BY_MIME[got.mime] ?? "ico";
     const key = `icons/picked-${hash}.${ext}`;
 
-    await c.env.ICONS.put(key, bytes, {
-      httpMetadata: { contentType: result.mime },
-    });
+    await c.env.ICONS.put(key, got.bytes, { httpMetadata: { contentType: got.mime } });
 
-    // Match upstream's contract: client sets formData.faviconUrl to this
-    // and the AppForm POSTs it back on save.
     return c.json({ path: `/api/icon/${key}` });
   } catch (err) {
     console.error("favicon save failed:", err);
     return c.json({ error: String(err) }, 500);
   }
 });
+
+// Shared by icon.ts for the auto-extract on app save.
+export async function extractFavicon(env: Env, url: string): Promise<FaviconBytes> {
+  if (!needsWharf(url)) return extractFaviconEdge(url);
+  const result = await runHandler(env, "extract_favicon", { url }, { maxWaitMs: 20_000 });
+  return fromWharf(result);
+}

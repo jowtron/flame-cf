@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { Env } from "../types";
 import { getApp, updateApp } from "../lib/db";
-import { runHandler } from "../lib/wharf";
+import { extractFavicon } from "./favicon";
 import { requireAuth } from "../lib/auth";
 
 export const icon = new Hono<{ Bindings: Env }>();
@@ -18,13 +18,6 @@ const EXT_BY_MIME: Record<string, string> = {
 
 function extForMime(mime: string): string {
   return EXT_BY_MIME[mime] ?? "ico";
-}
-
-function b64ToBytes(b64: string): Uint8Array {
-  const bin = atob(b64);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
 }
 
 // 12-hex-char prefix of SHA-256 — 48 bits, ample for our scale, keeps
@@ -112,27 +105,23 @@ icon.post("/upload", requireAuth, async (c) => {
 });
 
 // Worker-internal helper invoked from POST /api/apps after a successful insert.
+//
+// extractFavicon() picks its own backend per host: public web resolves at the
+// edge in parallel, LAN/tailnet goes to wharf. See routes/favicon.ts.
 export async function extractAndStoreFavicon(
   env: Env,
   appId: number,
   url: string,
 ): Promise<void> {
-  const result = await runHandler(
-    env,
-    "extract_favicon",
-    { url },
-    { maxWaitMs: 20_000 },
-  );
+  const got = await extractFavicon(env, url);
+  if (!got.found || !got.bytes || !got.mime) return;
 
-  if (!result.found || !result.data_b64 || !result.mime) return;
-
-  const bytes = b64ToBytes(result.data_b64);
-  const key = await putAppIcon(env, appId, bytes, result.mime);
+  const key = await putAppIcon(env, appId, got.bytes, got.mime);
 
   await updateApp(env, appId, {
     iconR2Key: key,
     icon: key,
-    faviconUrl: result.source_url ?? null,
+    faviconUrl: got.sourceUrl ?? null,
   });
 }
 
