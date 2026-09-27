@@ -314,12 +314,22 @@ interface LinkHit {
 // quoting properly, which matters because data: URIs routinely contain
 // spaces, quotes and '>' — the naive href regex once truncated a Cloudflare
 // login page's inline SVG to "<svg xmlns=" and stored an 11-byte icon.
+// rel is a space-separated token list, so match tokens rather than the whole
+// string ("alternate icon", "icon shortcut") or a substring. A substring test
+// admits "mask-icon", Safari's monochrome pinned-tab SVG, which renders as a
+// solid black shape.
+function isIconRel(rel: string): boolean {
+  return rel
+    .split(/\s+/)
+    .some((t) => t === "icon" || t.startsWith("apple-touch-icon"));
+}
+
 async function linksFromHtml(res: Response): Promise<LinkHit[]> {
   const hits: LinkHit[] = [];
   const rewriter = new HTMLRewriter().on("link", {
     element(el) {
-      const rel = el.getAttribute("rel")?.toLowerCase();
-      if (!rel || !rel.includes("icon")) return;
+      const rel = el.getAttribute("rel")?.toLowerCase().trim();
+      if (!rel || !isIconRel(rel)) return;
       const href = el.getAttribute("href");
       if (!href) return;
       hits.push({ rel, href });
