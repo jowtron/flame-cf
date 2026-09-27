@@ -238,6 +238,19 @@ function startsWith(bytes: Uint8Array, sig: number[]): boolean {
   return sig.every((b, i) => bytes[i] === b);
 }
 
+// Headers for every response that hands icon bytes back on our own origin.
+// An SVG can carry <script>. Inside an <img> it never runs, but open the icon
+// URL directly and it executes as flame.jderrick.app, where the admin JWT sits
+// in localStorage. Any site owner whose favicon we store could then phish that
+// token with a link. `sandbox` stops script even when the file is opened as a
+// document; icons still render normally as images. Same fix Bitwarden's icon
+// service uses, and orgwarden adopted in 3aec959.
+export const ICON_RESPONSE_HEADERS: Record<string, string> = {
+  "content-security-policy":
+    "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox",
+  "x-content-type-options": "nosniff",
+};
+
 // Never trust Content-Type alone. The Python handlers learned this via
 // `file --mime-type`; the same lesson applies here. Tailscale serves an SVG
 // with no <?xml prolog that plenty of tools call text/html.

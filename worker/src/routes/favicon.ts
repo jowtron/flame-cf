@@ -3,6 +3,7 @@ import type { Env } from "../types";
 import { runHandler } from "../lib/wharf";
 import { requireAuth } from "../lib/auth";
 import {
+  ICON_RESPONSE_HEADERS,
   extractFaviconEdge,
   isLocalHost,
   listFaviconsEdge,
@@ -130,6 +131,7 @@ favicon.get("/proxy", async (c) => {
         // Admin-only and low-frequency. A day is plenty; reopening the modal
         // re-probes anyway.
         "cache-control": "public, max-age=86400",
+        ...ICON_RESPONSE_HEADERS,
       },
     });
   } catch (err) {

@@ -3,6 +3,7 @@ import type { Env } from "../types";
 import { getApp, updateApp } from "../lib/db";
 import { extractFavicon } from "./favicon";
 import { requireAuth } from "../lib/auth";
+import { ICON_RESPONSE_HEADERS, sniffImageMime } from "../lib/favicon";
 
 export const icon = new Hono<{ Bindings: Env }>();
 
@@ -73,6 +74,7 @@ icon.get("/:key{.+}", async (c) => {
   const headers = new Headers();
   obj.writeHttpMetadata(headers);
   headers.set("cache-control", "public, max-age=31536000, immutable");
+  for (const [k, v] of Object.entries(ICON_RESPONSE_HEADERS)) headers.set(k, v);
   return new Response(obj.body, { headers });
 });
 
@@ -85,8 +87,11 @@ icon.post("/upload", requireAuth, async (c) => {
     return c.json({ error: "file required" }, 400);
   }
 
-  const mime = (file as Blob).type || "application/octet-stream";
+  // The browser-supplied type is whatever the file picker says. Sniff instead,
+  // so nothing that isn't an image ever gets stored and served on our origin.
   const bytes = new Uint8Array(await (file as Blob).arrayBuffer());
+  const mime = sniffImageMime(bytes);
+  if (!mime) return c.json({ error: "not an image" }, 400);
 
   if (appIdRaw) {
     const appId = Number(appIdRaw);
