@@ -41,10 +41,14 @@ export async function runHandler<T>(
   const maxWaitMs = opts.maxWaitMs ?? 25_000;
   const maxPolls = Math.max(1, Math.ceil(maxWaitMs / pollMs));
 
+  // Calls go through the wharf-router Worker, which fails over across
+  // nodes (mini-au first, then stereo-au). Job ids come back as
+  // "<island>.<uuid>"; treat them as opaque. Rollback: baseUrl
+  // "http://wharf", env.WHARF_TOKEN, env.WHARF (the direct VPC binding).
   const wharf = new WharfClient({
-    baseUrl: "http://wharf",
-    credentialToken: env.WHARF_TOKEN,
-    fetch: env.WHARF.fetch.bind(env.WHARF),
+    baseUrl: "https://router",
+    credentialToken: env.ROUTER_TOKEN,
+    fetch: env.WHARF_ROUTER.fetch.bind(env.WHARF_ROUTER),
   });
 
   const job = await wharf.runAndWait<T>(handler, args, {

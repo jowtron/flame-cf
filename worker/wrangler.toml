@@ -43,6 +43,14 @@ binding    = "WHARF"
 service_id = "01a0536e-fa65-7920-b165-efdb8751aaf5"
 remote     = true
 
+# Service binding to the wharf router (another Worker on this account).
+# The router picks a node with a failover chain (mini-au first, then
+# stereo-au) and fronts every flame call to wharf. The WHARF VPC binding
+# above is unused now but kept for a quick rollback in lib/wharf.ts.
+[[services]]
+binding = "WHARF_ROUTER"
+service = "wharf-router"
+
 # Brute-force throttle for the login endpoint. ADMIN_PASSWORD is the only
 # credential and there is no username, so an unthrottled /api/auth is the
 # whole attack surface. Counting is per Cloudflare location rather than
@@ -61,4 +69,6 @@ period = 60
 WHARF_PROJECT_ID = "flame"
 
 # Secrets (set with: wrangler secret put <NAME>)
-#   WHARF_TOKEN  — "<credential-name>.<secret>" issued by `wharf cred add`.
+#   ROUTER_TOKEN — wharf-router token scoped to project "flame".
+#   WHARF_TOKEN  — "<credential-name>.<secret>" issued by `wharf cred add`
+#                  (direct-VPC path, kept for rollback).

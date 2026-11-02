@@ -4,6 +4,8 @@ export interface Env {
   WHARF: Fetcher;          // Workers VPC service binding to the wharf daemon
   WHARF_PROJECT_ID: string;
   WHARF_TOKEN: string;
+  WHARF_ROUTER: Fetcher;   // service binding to the wharf-router Worker (failover across nodes)
+  ROUTER_TOKEN: string;    // router token scoped to project "flame"
   ADMIN_PASSWORD: string;  // wrangler secret put ADMIN_PASSWORD
   AUTH_RATE_LIMIT: RateLimit;  // brute-force throttle on POST /api/auth
 }
