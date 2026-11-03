@@ -2,7 +2,7 @@
 
 Flame port to Cloudflare Workers + D1 + R2, with a wharf daemon handling outbound HTTP (favicon extraction, picker, etc.) so Workers can reach Tailnet/LAN-only services.
 
-Wharf is a small Go daemon that runs sandboxed handler scripts on a node and exposes them over HTTP. The Worker calls it via a Cloudflare Workers VPC service binding. See `wharf-handlers/` for the three Python scripts this project ships.
+Wharf is a small Go daemon that runs sandboxed handler scripts on a node and exposes them over HTTP. Since 2026-11-02 the Worker calls it through **wharf-router**, a separate Worker reached by a `[[services]]` binding (`WHARF_ROUTER`), which picks a node from a failover chain and authenticates with a router token scoped to the `flame` project (`ROUTER_TOKEN`). Job ids come back as `<node>.<uuid>` and are treated as opaque. The original direct path, a Workers VPC service binding to one node (`WHARF` + `WHARF_TOKEN`), is still configured but unused, kept for rollback: swap the three `WharfClient` fields in `worker/src/lib/wharf.ts` back and redeploy. The router itself is documented in the wharf repo, not here. See `wharf-handlers/` for the three Python scripts this project ships.
 
 **Account:** this Worker moved Cloudflare accounts on 2026-09-12 and is served on a custom domain. The reason for the move is the one constraint worth internalising: **a Worker's VPC binding can only reach wharf nodes registered in its own Cloudflare account.** The wharf fleet lived on a different account from the Worker, and no amount of config gets across that boundary. Real account id and hostname are in `README.local.md`.
 
@@ -30,9 +30,9 @@ browser ── <app-hostname> ── Worker (HMAC password auth)
                                       │   │   fetched from the edge, 8 candidate
                                       │   │   paths probed in PARALLEL
                                       │   │
-                                      │   └── LAN / tailnet ──> env.WHARF.fetch(...)
-                                      │       (Workers VPC binding ──> cloudflared
-                                      │        tunnel ──> wharfd on <node>:<port>)
+                                      │   └── LAN / tailnet ──> env.WHARF_ROUTER.fetch(...)
+                                      │       (service binding ──> wharf-router ──>
+                                      │        first healthy node in the chain)
                                       │           ├── extract_favicon.py
                                       │           ├── list_favicons.py
                                       │           └── proxy_favicon.py
@@ -53,20 +53,23 @@ flame-cf/
 │   ├── src/...
 │   └── dist/                Vite build output, served via [assets]
 ├── worker/
-│   ├── wrangler.toml        D1, R2, VPC binding, [assets] config
+│   ├── wrangler.toml        D1, R2, router + VPC bindings, [assets] config
 │   ├── package.json
 │   ├── tsconfig.json
 │   └── src/
 │       ├── index.ts         Hono app, route mounting
 │       ├── types.ts         Env + AppRow (snake_case) + App (camelCase)
 │       ├── lib/
+│       │   ├── auth.ts      HMAC-signed JWTs + requireAuth middleware
 │       │   ├── db.ts        D1 helpers + rowToApp mapper
-│       │   └── wharf.ts     /run-async + poll via env.WHARF.fetch
+│       │   ├── favicon.ts   edge favicon discovery, SSRF guard, MIME sniffing, icon response headers
+│       │   └── wharf.ts     wharf-client runAndWait wrapper
 │       └── routes/
 │           ├── apps.ts      GET/POST/PUT/DELETE/reorder
-│           ├── auth.ts      stub: any password → JWT-shaped token
+│           ├── auth.ts      password check → JWT, rate limited; token validate
 │           ├── config.ts    GET/PUT
-│           └── icon.ts      serve R2, upload, extract via wharf, content-addressed keys
+│           ├── favicon.ts   picker endpoints, routes each host to the edge or wharf
+│           └── icon.ts      serve R2, upload, extract, content-addressed keys
 └── wharf-handlers/
     ├── extract_favicon.py   Python port of Flame's favicon route
     └── extract_favicon.yaml manifest (async-only, 25s timeout)
@@ -85,15 +88,17 @@ flame-cf/
 | DELETE | `/api/apps/:id`      | also drops R2 icon |
 | GET    | `/api/config`        | flat JSON object |
 | PUT    | `/api/config`        | merge patch |
-| GET    | `/api/icon/:key{.+}` | serve R2 blob (1y immutable) |
-| POST   | `/api/icon/upload`   | `multipart/form-data` `file` + optional `appId` |
-| POST   | `/api/icon/extract`  | `{appId, url}` — re-run wharf extraction |
-| GET    | `/api/favicon/all`   | candidate list — `wharf:list_favicons` |
-| GET    | `/api/favicon/proxy` | thumbnail bytes — `wharf:proxy_favicon` |
+| GET    | `/api/icon/:key{.+}` | serve R2 blob (1y immutable), with a sandboxing CSP + `nosniff` (see below) |
+| POST   | `/api/icon/upload`   | `multipart/form-data` `file` + optional `appId`; type sniffed from the bytes, non-images rejected |
+| POST   | `/api/icon/extract`  | `{appId, url}` — re-run extraction (edge or wharf by host) |
+| GET    | `/api/favicon/all`   | candidate list — edge, or `wharf:list_favicons` for LAN hosts |
+| GET    | `/api/favicon/proxy` | thumbnail bytes — edge, or `wharf:proxy_favicon` for LAN hosts |
 | POST   | `/api/favicon/save`  | persist a picked favicon to R2 |
 | POST   | `/api/auth`          | real password check against `ADMIN_PASSWORD` → HMAC-signed JWT; rate limited to 5/min per IP |
-| POST   | `/api/auth/validate` | stub: always 200 |
+| POST   | `/api/auth/validate` | 200 if the token's HMAC verifies, else 401 |
 | GET    | `/*` (everything else) | SPA assets from `client/dist`; SPA fallback for client-router paths |
+
+**Icon responses carry `Content-Security-Policy: default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox` and `X-Content-Type-Options: nosniff`.** Stored favicons include SVGs fetched from arbitrary sites, and an SVG can contain script. It never runs inside an `<img>`, but opening the icon URL directly would run it on this origin, where the admin token lives in `localStorage`. The `sandbox` directive blocks that while icons still render. Don't remove these headers, and apply `ICON_RESPONSE_HEADERS` to any new route that returns icon bytes.
 
 `run_worker_first = ["/api/*"]` in `wrangler.toml` ensures unknown
 API paths return JSON 404 instead of the SPA shell.
@@ -159,6 +164,8 @@ ssh root@<vps> 'tailscale up --advertise-routes=192.168.1.0/24'
 ```
 
 ### 3. VPC binding + secrets + deploy
+
+*This is the original direct path, now kept only for rollback; production goes through wharf-router (see the top of this README).*
 
 The Worker reaches wharf via a Cloudflare Workers **VPC service**
 binding — NOT a `[[services]]` binding (that's Worker-to-Worker).
